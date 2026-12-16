@@ -1,0 +1,13 @@
+# Copy to worker/wrangler.toml (gitignored) if deploying via Wrangler CLI.
+# Remember the One-Deployment Discipline:
+#   1. Finalize UUID and PROXYIP BEFORE deploying.
+#   2. Put secrets once, deploy ONCE. Do not edit-and-redeploy in a loop.
+
+name = "your-pages-project"
+compatibility_date = "2026-01-01"
+pages_build_output_dir = "."
+
+# Set UUID and PROXYIP in Cloudflare Dashboard (Pages -> Settings -> Environment Variables)
+# OR once via:
+#   npx wrangler pages secret put UUID --project-name your-pages-project
+#   npx wrangler pages secret put PROXYIP --project-name your-pages-project

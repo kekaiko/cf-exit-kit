@@ -1,0 +1,33 @@
+# Private configs & secrets (never commit!)
+.env
+.env.*
+!.env.example
+!config.example.env
+wrangler.toml
+!wrangler.toml.example
+**/wrangler.toml
+!**/wrangler.toml.example
+
+# Private screening data, candidate pools & local client configs
+local/
+output/
+candidates*.txt
+candidates*.csv
+pool*.txt
+pool*.csv
+client*.json
+sub*.txt
+*.secret
+
+# Python / OS / IDE
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Cloudflare wrangler local cache
+.wrangler/
