@@ -40,17 +40,27 @@ Cloudflare Pages (_worker.js)
 
 ## Quick Start (Zero `pip install`, Python 3.9+)
 
-### 1. Screen Your Candidate Pool
+### 1. Prepare & Screen Your Candidate Pool
 
-Put your candidate list (one `ip`, `ip:port`, or `host:port` per line, or CSV) into `local/candidates.txt` (gitignored):
+Because `local/` is gitignored and this repo intentionally ships **zero real IPs and zero hardcoded pool URLs** (publishing live IPs in a repo burns them immediately), you can populate your candidates in any of 3 ways:
 
-```bash
-python tools/pool_screener.py --input local/candidates.txt --concurrency 40 --check-tls
-```
+- **AI Agent Auto-Discovery (Easiest)**: Hand this repo to Claude Code / Codex / Cursor using [`skills/PROMPTS.md`](skills/PROMPTS.md). If `local/candidates.txt` is missing, `skills/SKILL.md` Step 1.5 guides the agent to search public GitHub `Cloudflare ProxyIP` lists (with your confirmation) and merge them into `local/candidates.txt`.
+- **Direct URL Fetch (Zero manual formatting)**: Pass one or more public raw list URLs straight to `tools/pool_screener.py` — it fetches, parses, deduplicates, saves to gitignored `local/candidates.txt`, and screens in one command:
+  ```bash
+  python tools/pool_screener.py --url <RAW_LIST_URL_1> --url <RAW_LIST_URL_2>
+  ```
+- **Local File**: Drop your own `txt`/`csv` (supports `ip`, `ip:port`, `ip:port#tag`, `ip port`, `hostname:port`, CSV — see [`candidates.example.txt`](candidates.example.txt)) into `local/candidates.txt` and run:
+  ```bash
+  # Direct network / TUN proxy:
+  python tools/pool_screener.py --input local/candidates.txt --concurrency 40 --check-tls
+
+  # Behind a non-TUN local HTTP/SOCKS proxy (e.g. mainland China system proxy):
+  python tools/pool_screener.py --input local/candidates.txt --probe-proxy http://127.0.0.1:7897
+  ```
 
 Outputs:
 - `local/screen_results/full-private-*.csv` — full private results (gitignored, never share)
-- `local/screen_results/clean-candidates-private-*.txt` — vetted residential/mobile candidates sorted by RTT
+- `local/screen_results/clean-candidates-private-*.txt` — vetted `TIER1_RESIDENTIAL_ISP` candidates sorted by RTT
 - `local/screen_results/public-summary-*.md` — 100% masked funnel report safe to quote in posts
 
 ### 2. Deploy `worker/_worker.js` Once
@@ -101,6 +111,7 @@ cf-exit-kit/
 │   ├── SKILL.md                    # Universal AI Agent Skill (no Muse lock-in)
 │   └── PROMPTS.md                  # Copy-paste prompts for Claude Code / Cursor / Codex / CLI
 ├── config.example.env              # Placeholder config template
+├── candidates.example.txt          # Format reference (RFC 5737 doc IPs only, zero real IPs)
 ├── DESENSITIZATION-CHECKLIST.md    # Pre-publication visual & text gate
 └── LICENSE                         # MIT
 ```

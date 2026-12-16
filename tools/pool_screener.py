@@ -204,6 +204,12 @@ def parse_candidate_line(line: str, default_port: int) -> Optional[Candidate]:
     text = line.strip()
     if not text or text.startswith("#"):
         return None
+    # Strip inline `#tag` or `# comment` (common in public CF ProxyIP lists like `203.0.113.10:443#US`)
+    if "#" in text:
+        text = text.split("#", 1)[0].strip()
+    if not text:
+        return None
+
     if "," in text:
         parts = [p.strip().strip('"').strip("'") for p in text.split(",")]
         text = parts[0]
@@ -214,7 +220,13 @@ def parse_candidate_line(line: str, default_port: int) -> Optional[Candidate]:
 
     if "://" in text:
         text = text.split("://", 1)[1]
-    text = text.split("/", 1)[0].split()[0]
+
+    # Support whitespace/tab separated `ip port` (e.g. `203.0.113.10 443`)
+    tokens = text.split()
+    if len(tokens) >= 2 and tokens[1].isdigit() and ":" not in tokens[0] and not tokens[0].startswith("["):
+        return Candidate(raw=line.strip(), host=tokens[0].split("/", 1)[0], port=int(tokens[1]))
+
+    text = tokens[0].split("/", 1)[0]
 
     if text.startswith("["):
         if "]:" in text:
@@ -231,20 +243,60 @@ def parse_candidate_line(line: str, default_port: int) -> Optional[Candidate]:
     return Candidate(raw=line.strip(), host=text, port=default_port)
 
 
-def load_candidates(path: Path, default_port: int) -> list[Candidate]:
-    seen: set[tuple[str, int]] = set()
+def parse_candidates_from_lines(
+    lines: list[str], default_port: int, seen: Optional[set[tuple[str, int]]] = None
+) -> list[Candidate]:
+    if seen is None:
+        seen = set()
     items: list[Candidate] = []
-    with path.open("r", encoding="utf-8-sig", errors="ignore") as f:
-        for line in f:
-            cand = parse_candidate_line(line, default_port)
-            if not cand or not cand.host:
-                continue
-            key = (cand.host.lower(), cand.port)
-            if key in seen:
-                continue
-            seen.add(key)
-            items.append(cand)
+    for line in lines:
+        cand = parse_candidate_line(line, default_port)
+        if not cand or not cand.host:
+            continue
+        key = (cand.host.lower(), cand.port)
+        if key in seen:
+            continue
+        seen.add(key)
+        items.append(cand)
     return items
+
+
+def load_candidates(path: Path, default_port: int, seen: Optional[set[tuple[str, int]]] = None) -> list[Candidate]:
+    with path.open("r", encoding="utf-8-sig", errors="ignore") as f:
+        return parse_candidates_from_lines(list(f), default_port, seen=seen)
+
+
+def fetch_url_lines(url: str, proxy: str, timeout: float) -> list[str]:
+    if proxy:
+        curl_bin = shutil.which("curl.exe") or shutil.which("curl")
+        if curl_bin:
+            cmd = [
+                curl_bin,
+                "-fsSL",
+                "--max-time",
+                str(max(10, int(timeout) + 10)),
+                "--proxy",
+                proxy,
+                url,
+            ]
+            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="ignore")
+            if proc.returncode == 0:
+                return proc.stdout.splitlines()
+            raise RuntimeError(proc.stderr.strip() or f"curl exited with code {proc.returncode}")
+
+    req = urllib.request.Request(url, headers={"User-Agent": "cf-exit-kit/1.2"})
+    try:
+        with urllib.request.urlopen(req, timeout=max(10.0, timeout + 10.0)) as resp:
+            return resp.read().decode("utf-8-sig", errors="ignore").splitlines()
+    except Exception:
+        curl_bin = shutil.which("curl.exe") or shutil.which("curl")
+        if not curl_bin:
+            raise
+        cmd = [curl_bin, "-fsSL", "--max-time", str(max(10, int(timeout) + 10)), url]
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="ignore")
+        if proc.returncode == 0:
+            return proc.stdout.splitlines()
+        raise
 
 
 def resolve_candidate_ip(cand: Candidate) -> Candidate:
@@ -505,7 +557,23 @@ def build_public_summary(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="cf-exit-kit dual-layer ASN-first landing pool screener")
-    parser.add_argument("--input", "-i", required=True, help="Path to user-supplied candidates txt/csv")
+    parser.add_argument("--input", "-i", default="", help="Path to user-supplied local candidates txt/csv")
+    parser.add_argument(
+        "--url",
+        action="append",
+        default=[],
+        help="Repeatable user-supplied raw list URL (txt/csv) to fetch & merge into the screening run",
+    )
+    parser.add_argument(
+        "--save-input",
+        default="",
+        help="Optional path to save merged candidates fetched via --url (default: local/candidates.txt when --url is used)",
+    )
+    parser.add_argument(
+        "--fetch-proxy",
+        default="",
+        help="Optional HTTP/SOCKS proxy for fetching --url lists (defaults to --probe-proxy if set)",
+    )
     parser.add_argument("--default-port", type=int, default=443, help="Default port when omitted (default: 443)")
     parser.add_argument("--concurrency", "-c", type=int, default=30, help="Concurrent workers (default: 30)")
     parser.add_argument("--timeout", "-t", type=float, default=3.5, help="Probe timeout in seconds (default: 3.5)")
@@ -518,14 +586,59 @@ def main() -> int:
     parser.add_argument("--out-dir", default="local/screen_results", help="Private output directory (gitignored)")
     args = parser.parse_args()
 
-    in_path = Path(args.input)
-    if not in_path.exists():
-        print(f"error: input file not found: {in_path}", file=sys.stderr)
+    if not args.input and not args.url:
+        print(
+            "error: provide --input <file> and/or one or more --url <raw_list_url>.\n"
+            "This repo intentionally ships zero real IPs (see candidates.example.txt and skills/SKILL.md Step 1.5).\n"
+            "Examples:\n"
+            "  python tools/pool_screener.py --input local/candidates.txt\n"
+            "  python tools/pool_screener.py --url <USER_SUPPLIED_RAW_LIST_URL>",
+            file=sys.stderr,
+        )
         return 2
 
-    candidates = load_candidates(in_path, args.default_port)
+    seen: set[tuple[str, int]] = set()
+    candidates: list[Candidate] = []
+
+    if args.input:
+        in_path = Path(args.input)
+        if not in_path.exists():
+            print(
+                f"error: input file not found: {in_path}\n"
+                "Note: local/candidates.txt is gitignored and not pre-packaged (zero real IPs shipped).\n"
+                "How to populate it (see skills/SKILL.md Step 1.5 & candidates.example.txt):\n"
+                "  1. Pass one or more public list URLs directly: python tools/pool_screener.py --url <RAW_LIST_URL>\n"
+                "  2. Or drop your own txt/csv list (one IP / IP:port per line) into local/candidates.txt.",
+                file=sys.stderr,
+            )
+            return 2
+        candidates.extend(load_candidates(in_path, args.default_port, seen=seen))
+
+    fetched_candidates: list[Candidate] = []
+    if args.url:
+        fetch_proxy = args.fetch_proxy or args.probe_proxy
+        for idx, url in enumerate(args.url, start=1):
+            print(f"[0/3] Fetching user-supplied list ({idx}/{len(args.url)})...")
+            try:
+                lines = fetch_url_lines(url, fetch_proxy, args.timeout)
+                batch = parse_candidates_from_lines(lines, args.default_port, seen=seen)
+                fetched_candidates.extend(batch)
+                candidates.extend(batch)
+                print(f"      Added {len(batch)} unique candidate(s) from source {idx}.")
+            except Exception as exc:
+                print(f"  [warn] failed to fetch URL #{idx}: {exc}", file=sys.stderr)
+
+        save_target = args.save_input or ("local/candidates.txt" if not args.input else "")
+        if save_target and fetched_candidates:
+            save_path = Path(save_target)
+            save_path.parent.mkdir(parents=True, exist_ok=True)
+            with save_path.open("w", encoding="utf-8") as f:
+                for c in candidates:
+                    f.write(f"{c.host}:{c.port}\n")
+            print(f"      Saved {len(candidates)} merged unique candidate(s) to {save_path} (gitignored).")
+
     if not candidates:
-        print("error: no valid candidates parsed from input file.", file=sys.stderr)
+        print("error: no valid candidates parsed from input/URL source(s).", file=sys.stderr)
         return 2
 
     countries_filter = {c.strip().upper() for c in args.country.split(",") if c.strip()}

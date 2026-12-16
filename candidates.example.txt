@@ -1,0 +1,22 @@
+# cf-exit-kit — Candidate List Format Example (RFC 5737 Documentation IPs Only)
+#
+# This repository intentionally ships ZERO real IPs and ZERO hardcoded pool URLs.
+# Copy your own candidate list to `local/candidates.txt` (gitignored), or pass
+# remote list URLs directly via:
+#   python tools/pool_screener.py --url <RAW_LIST_URL>
+#
+# Supported line formats (blank lines and `#` comments are ignored):
+#   1. ip:port
+#   2. plain ip (defaults to --default-port 443)
+#   3. ip:port#tag or ip:port # comment (inline tags/comments are stripped)
+#   4. ip port (whitespace/tab separated)
+#   5. CSV: ip,port,... (header rows like ip,port,country are auto-skipped)
+#   6. hostname:port
+
+203.0.113.10:443
+198.51.100.25
+192.0.2.42:8443
+203.0.113.55:2053#US
+198.51.100.77 443
+203.0.113.88,443,US
+proxy.example.com:443

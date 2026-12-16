@@ -12,6 +12,7 @@ wrangler.toml
 local/
 output/
 candidates*.txt
+!candidates.example.txt
 candidates*.csv
 pool*.txt
 pool*.csv
